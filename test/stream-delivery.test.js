@@ -339,6 +339,59 @@ test("turn.completed result text is delivered when no reply items were emitted",
   }]);
 });
 
+test("codex commentary is suppressed when a later final answer is delivered", async () => {
+  const { sent, streamDelivery } = createHarness({ runtimeId: "codex" });
+  streamDelivery.queueReplyTargetForThread("thread-phases", {
+    userId: "user-phases",
+    contextToken: "ctx-phases",
+    provider: "weixin",
+  });
+
+  await streamDelivery.handleRuntimeEvent({
+    type: "runtime.turn.started",
+    payload: { threadId: "thread-phases", turnId: "turn-phases" },
+  });
+  await streamDelivery.handleRuntimeEvent({
+    type: "runtime.reply.delta",
+    payload: {
+      threadId: "thread-phases",
+      turnId: "turn-phases",
+      itemId: "item-commentary",
+      text: "我先查一下当前时间。",
+    },
+  });
+  await streamDelivery.handleRuntimeEvent({
+    type: "runtime.reply.completed",
+    payload: {
+      threadId: "thread-phases",
+      turnId: "turn-phases",
+      itemId: "item-commentary",
+      phase: "commentary",
+      text: "我先查一下当前时间。",
+    },
+  });
+  await streamDelivery.handleRuntimeEvent({
+    type: "runtime.reply.completed",
+    payload: {
+      threadId: "thread-phases",
+      turnId: "turn-phases",
+      itemId: "item-final",
+      phase: "final_answer",
+      text: "当前时间是 10:30。",
+    },
+  });
+  await streamDelivery.handleRuntimeEvent({
+    type: "runtime.turn.completed",
+    payload: { threadId: "thread-phases", turnId: "turn-phases" },
+  });
+
+  assert.deepEqual(sent, [{
+    userId: "user-phases",
+    text: "当前时间是 10:30。",
+    contextToken: "ctx-phases",
+  }]);
+});
+
 test("plain weixin reply still strips protocol leak text", async () => {
   const { sent, streamDelivery } = createHarness();
   streamDelivery.queueReplyTargetForThread("thread-4", {

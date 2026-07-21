@@ -120,6 +120,7 @@ class StreamDelivery {
         const state = this.ensureRunState(threadId, turnId);
         this.upsertItem(state, {
           itemId: normalizeText(event.payload.itemId) || `item-${state.itemOrder.length + 1}`,
+          phase: normalizeText(event.payload.phase),
           text: normalizeLineEndings(event.payload.text),
           completed: false,
         });
@@ -129,6 +130,7 @@ class StreamDelivery {
         const state = this.ensureRunState(threadId, turnId);
         this.upsertItem(state, {
           itemId: normalizeText(event.payload.itemId) || `item-${state.itemOrder.length + 1}`,
+          phase: normalizeText(event.payload.phase),
           text: normalizeLineEndings(event.payload.text),
           completed: true,
         });
@@ -221,13 +223,14 @@ class StreamDelivery {
     });
   }
 
-  upsertItem(state, { itemId, text, completed }) {
+  upsertItem(state, { itemId, phase = "", text, completed }) {
     if (!text) {
       return;
     }
     if (!state.items.has(itemId)) {
       state.itemOrder.push(itemId);
       state.items.set(itemId, {
+        phase: "",
         currentText: "",
         completedText: "",
         completed: false,
@@ -235,6 +238,7 @@ class StreamDelivery {
     }
 
     const current = state.items.get(itemId);
+    current.phase = normalizeText(phase).toLowerCase() || current.phase;
     if (completed) {
       current.currentText = text;
       current.completedText = text;
@@ -560,7 +564,7 @@ function buildReplyText(state, { completedOnly }) {
   const parts = [];
   for (const itemId of state.itemOrder) {
     const item = state.items.get(itemId);
-    if (!item) {
+    if (!item || isCommentaryReplyItem(item)) {
       continue;
     }
 
@@ -582,7 +586,7 @@ function collectPendingReplyDeliveries(state, { force }) {
       continue;
     }
     const item = state.items.get(itemId);
-    if (!item) {
+    if (!item || isCommentaryReplyItem(item)) {
       continue;
     }
     const sourceText = resolvePlainReplySourceText(item, force);
@@ -602,6 +606,10 @@ function collectPendingReplyDeliveries(state, { force }) {
     pending.push({ itemId, kind: "plain", text: sanitizedText });
   }
   return pending;
+}
+
+function isCommentaryReplyItem(item) {
+  return normalizeText(item?.phase).toLowerCase() === "commentary";
 }
 
 function resolvePlainReplySourceText(item, force) {

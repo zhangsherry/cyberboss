@@ -71,6 +71,7 @@ function mapCodexMessageToRuntimeEvent(message) {
         threadId,
         turnId,
         itemId: normalizeString(params?.itemId || params?.item?.id),
+        phase: extractAgentMessagePhase(params),
         text,
       },
     };
@@ -84,6 +85,7 @@ function mapCodexMessageToRuntimeEvent(message) {
         threadId,
         turnId,
         itemId: normalizeString(params?.item?.id),
+        phase: extractAgentMessagePhase(params),
         text,
       },
     };
@@ -112,6 +114,10 @@ function mapCodexMessageToRuntimeEvent(message) {
   }
 
   return null;
+}
+
+function extractAgentMessagePhase(params) {
+  return normalizeString(params?.item?.phase || params?.phase).toLowerCase();
 }
 
 function normalizeContextPayload(message) {
