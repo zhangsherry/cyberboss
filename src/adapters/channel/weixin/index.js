@@ -13,6 +13,7 @@ const LONG_POLL_TIMEOUT_MS = 35_000;
 const MAX_WEIXIN_CHUNK = 3800;
 const SEND_MESSAGE_CHUNK_INTERVAL_MS = 350;
 const WEIXIN_MAX_DELIVERY_MESSAGES = 10;
+const SEND_MESSAGE_RETRY_SCHEDULE_MS = [2_000, 5_000, 10_000];
 
 function createWeixinChannelAdapter(config) {
   let selectedAccount = null;
@@ -81,13 +82,21 @@ function createWeixinChannelAdapter(config) {
     return sendChunks.reduce((promise, chunk, index) => promise
       .then(() => {
         const deliveryChunk = finalizeWeixinDeliveryChunk(chunk) || "Completed.";
-        return sendText({
-          baseUrl: account.baseUrl,
-          token: account.token,
-          toUserId: userId,
-          text: deliveryChunk,
-          contextToken: resolvedToken,
-          clientId: `cb-${crypto.randomUUID()}`,
+        const clientId = `cb-${crypto.randomUUID()}`;
+        return sendTextChunkWithRetry({
+          clientId,
+          userId,
+          send: (attemptClientId) => sendText({
+            baseUrl: account.baseUrl,
+            token: account.token,
+            toUserId: userId,
+            text: deliveryChunk,
+            contextToken: resolvedToken,
+            clientId: attemptClientId,
+          }),
+        }).catch((error) => {
+          markFailedWeixinChunk(error, deliveryChunk);
+          throw error;
         });
       })
       .then(() => {
@@ -225,6 +234,78 @@ function createWeixinChannelAdapter(config) {
       return minWeixinChunk;
     },
   };
+}
+
+async function sendTextChunkWithRetry({
+  clientId,
+  userId,
+  send,
+  retryScheduleMs = SEND_MESSAGE_RETRY_SCHEDULE_MS,
+  delay = sleep,
+} = {}) {
+  if (typeof send !== "function") {
+    throw new Error("weixin sendTextChunkWithRetry requires a send function");
+  }
+
+  const schedule = Array.isArray(retryScheduleMs)
+    ? retryScheduleMs.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0)
+    : SEND_MESSAGE_RETRY_SCHEDULE_MS;
+  let attempt = 0;
+  while (true) {
+    try {
+      return await send(clientId);
+    } catch (error) {
+      const retryDelayMs = schedule[attempt];
+      if (retryDelayMs === undefined || !isRetriableSendTextError(error)) {
+        if (retryDelayMs === undefined && isRetriableSendTextError(error)) {
+          markWeixinRetryExhausted(error);
+        }
+        throw error;
+      }
+      attempt += 1;
+      console.warn(
+        `[cyberboss] retrying WeChat text chunk user=${String(userId || "").trim()} clientId=${String(clientId || "").trim()} attempt=${attempt}/${schedule.length} delayMs=${retryDelayMs}`
+      );
+      await delay(retryDelayMs);
+    }
+  }
+}
+
+function markWeixinRetryExhausted(error) {
+  if (error && typeof error === "object") {
+    error.weixinRetryExhausted = true;
+  }
+}
+
+function markFailedWeixinChunk(error, text) {
+  if (error && typeof error === "object" && typeof text === "string" && text.trim()) {
+    error.weixinFailedChunkText = text;
+  }
+}
+
+function isRetriableSendTextError(error) {
+  const message = String(error?.message || "");
+  if (isWeixinResponseError(error, message)) {
+    return false;
+  }
+  const httpStatus = extractHttpStatus(message);
+  if (httpStatus) {
+    return httpStatus === 408 || httpStatus === 425 || httpStatus === 429 || httpStatus >= 500;
+  }
+  return error?.name === "AbortError"
+    || /(?:fetch failed|network(?: error)?|socket|connect|connection|timed? ?out|econn|enotfound|eai_again|reset|unreachable)/i.test(message);
+}
+
+function isWeixinResponseError(error, message) {
+  if (Number.isFinite(Number(error?.ret)) || Number.isFinite(Number(error?.errcode))) {
+    return true;
+  }
+  return /sendMessage ret=|sendMessage errcode=/i.test(message);
+}
+
+function extractHttpStatus(message) {
+  const match = String(message || "").match(/\bhttp\s+(\d{3})\b/i);
+  return match ? Number(match[1]) : 0;
 }
 
 function splitUtf8(text, maxRunes) {
@@ -481,6 +562,8 @@ function sleep(ms) {
 
 module.exports = {
   createWeixinChannelAdapter,
+  sendTextChunkWithRetry,
+  isRetriableSendTextError,
   splitUtf8,
   normalizeWeixinReplyText,
   finalizeWeixinDeliveryChunk,

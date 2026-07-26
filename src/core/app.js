@@ -87,6 +87,7 @@ class CyberbossApp {
       sessionStore: this.runtimeAdapter.getSessionStore(),
       runtimeId: this.runtimeAdapter.describe().id,
       onDeferredSystemReply: (payload) => this.deferSystemReply(payload),
+      onDeferredReplyDelivered: ({ replyIds }) => this.deferredSystemReplyQueue.acknowledge(replyIds),
     });
     this.pendingOperationByRunKey = new Map();
     this.runtimeEventChain = Promise.resolve();
@@ -350,7 +351,7 @@ class CyberbossApp {
     if (!normalized?.accountId || !normalized?.senderId || !normalized?.contextToken) {
       return;
     }
-    const pendingReplies = this.deferredSystemReplyQueue.drainForSender(normalized.accountId, normalized.senderId);
+    const pendingReplies = this.deferredSystemReplyQueue.listForSender(normalized.accountId, normalized.senderId);
     if (!pendingReplies.length) {
       return;
     }
@@ -359,7 +360,11 @@ class CyberbossApp {
       accountId: normalized.accountId,
       senderId: normalized.senderId,
     });
-    this.streamDelivery.setDeferredReplyPrefix(bindingKey, formatDeferredSystemReplyBatch(pendingReplies));
+    this.streamDelivery.setDeferredReplyPrefix(
+      bindingKey,
+      formatDeferredSystemReplyBatch(pendingReplies),
+      pendingReplies.map((reply) => reply.id),
+    );
     console.warn(
       `[cyberboss] queued deferred reply prefix sender=${normalized.senderId} count=${pendingReplies.length}`
     );

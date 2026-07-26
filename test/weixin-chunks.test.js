@@ -15,7 +15,52 @@ const {
   collectStreamingBoundaries,
   findBoundaryPunctuationEnd,
   trimOuterBlankLines,
+  sendTextChunkWithRetry,
+  isRetriableSendTextError,
 } = require("../src/adapters/channel/weixin/index");
+
+test("sendTextChunkWithRetry retries transient failures with the same client id", async () => {
+  const clientId = "cb-stable-client-id";
+  const attempts = [];
+  const response = await sendTextChunkWithRetry({
+    clientId,
+    userId: "user-1",
+    retryScheduleMs: [0, 0],
+    delay: async () => {},
+    async send(actualClientId) {
+      attempts.push(actualClientId);
+      if (attempts.length < 3) {
+        throw new TypeError("fetch failed");
+      }
+      return { ret: 0 };
+    },
+  });
+
+  assert.deepEqual(response, { ret: 0 });
+  assert.deepEqual(attempts, [clientId, clientId, clientId]);
+});
+
+test("sendTextChunkWithRetry does not retry provider rejections", async () => {
+  let attempts = 0;
+  const error = new Error("sendMessage ret=-2 errcode= errmsg=");
+  error.ret = -2;
+
+  await assert.rejects(
+    sendTextChunkWithRetry({
+      clientId: "cb-context-error",
+      retryScheduleMs: [0, 0],
+      delay: async () => {},
+      async send() {
+        attempts += 1;
+        throw error;
+      },
+    }),
+    error,
+  );
+
+  assert.equal(attempts, 1);
+  assert.equal(isRetriableSendTextError(error), false);
+});
 
 test("normalizeWeixinReplyText trims outer blank lines but preserves internal blank lines", () => {
   const text = "line1\r\n\r\n\nline2\n\n\nline3";

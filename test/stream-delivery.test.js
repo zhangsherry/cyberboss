@@ -553,6 +553,126 @@ test("system send_message is deferred after retry exhaustion", async () => {
   assert.equal(deferred[0].text, "等等我");
 });
 
+test("plain reply is deferred after the channel exhausts transient retries", async () => {
+  const deferred = [];
+  const { sent, streamDelivery } = createHarness({
+    async sendText() {
+      const error = new TypeError("fetch failed");
+      error.weixinRetryExhausted = true;
+      throw error;
+    },
+  });
+  streamDelivery.onDeferredSystemReply = async (payload) => {
+    deferred.push(payload);
+  };
+  streamDelivery.queueReplyTargetForThread("thread-network-failure", {
+    userId: "user-network-failure",
+    contextToken: "ctx-network-failure",
+    provider: "weixin",
+  });
+
+  await runCompletedTurn(streamDelivery, {
+    threadId: "thread-network-failure",
+    turnId: "turn-network-failure",
+    itemId: "item-network-failure",
+    text: "这条回复应在重试用尽后保留。",
+  });
+
+  assert.deepEqual(sent, []);
+  assert.equal(deferred.length, 1);
+  assert.equal(deferred[0].kind, "plain_reply");
+  assert.equal(deferred[0].text, "这条回复应在重试用尽后保留。");
+});
+
+test("failed replay keeps its prior deferred prefix out of the new deferred reply", async () => {
+  const deferred = [];
+  const acknowledgements = [];
+  const { streamDelivery, bindingByThreadId } = createHarness({
+    async sendText() {
+      const error = new TypeError("fetch failed");
+      error.weixinRetryExhausted = true;
+      throw error;
+    },
+  });
+  bindingByThreadId.set("thread-replay-failure", { bindingKey: "binding-replay-failure" });
+  streamDelivery.setReplyTarget("binding-replay-failure", {
+    userId: "user-replay-failure",
+    contextToken: "ctx-replay-failure",
+    provider: "weixin",
+  });
+  streamDelivery.setDeferredReplyPrefix("binding-replay-failure", "之前失败的回复", ["prior-reply"]);
+  streamDelivery.onDeferredSystemReply = async (payload) => {
+    deferred.push(payload);
+  };
+  streamDelivery.onDeferredReplyDelivered = async ({ replyIds }) => {
+    acknowledgements.push(replyIds);
+  };
+
+  await runCompletedTurn(streamDelivery, {
+    threadId: "thread-replay-failure",
+    turnId: "turn-replay-failure",
+    itemId: "item-replay-failure",
+    text: "新的回复",
+  });
+
+  assert.equal(deferred.length, 1);
+  assert.equal(deferred[0].text, "新的回复");
+  assert.deepEqual(acknowledgements, []);
+});
+
+test("provider rejections unrelated to context are logged without deferred replay", async () => {
+  const deferred = [];
+  const { streamDelivery } = createHarness({
+    async sendText() {
+      const error = new Error("sendMessage ret=-14 errcode= errmsg=session expired");
+      error.ret = -14;
+      throw error;
+    },
+  });
+  streamDelivery.onDeferredSystemReply = async (payload) => {
+    deferred.push(payload);
+  };
+  streamDelivery.queueReplyTargetForThread("thread-session-expired", {
+    userId: "user-session-expired",
+    contextToken: "ctx-session-expired",
+    provider: "weixin",
+  });
+
+  await runCompletedTurn(streamDelivery, {
+    threadId: "thread-session-expired",
+    turnId: "turn-session-expired",
+    itemId: "item-session-expired",
+    text: "不应重复发送的回复",
+  });
+
+  assert.deepEqual(deferred, []);
+});
+
+test("accepted replay acknowledges the deferred reply ids", async () => {
+  const acknowledgements = [];
+  const { sent, streamDelivery, bindingByThreadId } = createHarness();
+  bindingByThreadId.set("thread-replay-success", { bindingKey: "binding-replay-success" });
+  streamDelivery.setReplyTarget("binding-replay-success", {
+    userId: "user-replay-success",
+    contextToken: "ctx-replay-success",
+    provider: "weixin",
+  });
+  streamDelivery.setDeferredReplyPrefix("binding-replay-success", "之前失败的回复", ["prior-reply"]);
+  streamDelivery.onDeferredReplyDelivered = async ({ replyIds }) => {
+    acknowledgements.push(replyIds);
+  };
+
+  await runCompletedTurn(streamDelivery, {
+    threadId: "thread-replay-success",
+    turnId: "turn-replay-success",
+    itemId: "item-replay-success",
+    text: "新的回复",
+  });
+
+  assert.equal(sent.length, 1);
+  assert.deepEqual(acknowledgements, [["prior-reply"]]);
+});
+
 test("plain reply prepends deferred prefix to the next reply", async () => {
   const { sent, streamDelivery, bindingByThreadId } = createHarness();
   bindingByThreadId.set("thread-7", { bindingKey: "binding-7" });

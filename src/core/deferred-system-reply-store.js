@@ -45,27 +45,35 @@ class DeferredSystemReplyStore {
     return normalized;
   }
 
-  drainForSender(accountId, senderId) {
+  listForSender(accountId, senderId) {
     this.load();
     const normalizedAccountId = normalizeText(accountId);
     const normalizedSenderId = normalizeText(senderId);
-    const drained = [];
-    const pending = [];
+    return this.state.replies.filter((reply) => (
+      reply.accountId === normalizedAccountId && reply.senderId === normalizedSenderId
+    ));
+  }
 
-    for (const reply of this.state.replies) {
-      if (reply.accountId === normalizedAccountId && reply.senderId === normalizedSenderId) {
-        drained.push(reply);
-      } else {
-        pending.push(reply);
-      }
+  acknowledge(replyIds) {
+    this.load();
+    const acknowledgedIds = new Set(Array.isArray(replyIds)
+      ? replyIds.map((id) => normalizeText(id)).filter(Boolean)
+      : []);
+    if (!acknowledgedIds.size) {
+      return;
     }
-
-    if (drained.length) {
+    const pending = this.state.replies.filter((reply) => !acknowledgedIds.has(reply.id));
+    if (pending.length !== this.state.replies.length) {
       this.state.replies = pending;
       this.save();
     }
+  }
 
-    return drained;
+  // Backwards-compatible destructive read for callers outside the bridge.
+  drainForSender(accountId, senderId) {
+    const replies = this.listForSender(accountId, senderId);
+    this.acknowledge(replies.map((reply) => reply.id));
+    return replies;
   }
 }
 

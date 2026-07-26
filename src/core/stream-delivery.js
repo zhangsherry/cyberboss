@@ -3,12 +3,13 @@ const { sanitizeProtocolLeakText } = require("../adapters/runtime/codex/protocol
 const CURRENT_REPLY_HEADER = "===== 本轮模型回复 =====";
 
 class StreamDelivery {
-  constructor({ channelAdapter, sessionStore, runtimeId = "", onDeferredSystemReply, systemReplyRetryScheduleMs, sameTokenRetryDelayMs }) {
+  constructor({ channelAdapter, sessionStore, runtimeId = "", onDeferredSystemReply, onDeferredReplyDelivered, systemReplyRetryScheduleMs, sameTokenRetryDelayMs }) {
     this.channelAdapter = channelAdapter;
     this.sessionStore = sessionStore;
     this.runtimeId = normalizeRuntimeId(runtimeId);
     this.systemReplyPolicy = createSystemReplyPolicy(this.runtimeId);
     this.onDeferredSystemReply = typeof onDeferredSystemReply === "function" ? onDeferredSystemReply : null;
+    this.onDeferredReplyDelivered = typeof onDeferredReplyDelivered === "function" ? onDeferredReplyDelivered : null;
     this.systemReplyRetryScheduleMs = Array.isArray(systemReplyRetryScheduleMs) && systemReplyRetryScheduleMs.length
       ? systemReplyRetryScheduleMs.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0)
       : [1_500, 2_500, 4_000, 6_000];
@@ -19,6 +20,7 @@ class StreamDelivery {
     this.replyTargetByTurnKey = new Map();
     this.replyTargetQueueByThreadId = new Map();
     this.deferredReplyPrefixByBindingKey = new Map();
+    this.deferredReplyIdsByBindingKey = new Map();
     this.stateByRunKey = new Map();
     this.runSequence = 0;
   }
@@ -63,13 +65,21 @@ class StreamDelivery {
     }
   }
 
-  setDeferredReplyPrefix(bindingKey, text) {
+  setDeferredReplyPrefix(bindingKey, text, replyIds = []) {
     const normalizedBindingKey = normalizeText(bindingKey);
     const normalizedText = trimOuterBlankLines(normalizeLineEndings(text));
     if (!normalizedBindingKey || !normalizedText) {
       return;
     }
     this.deferredReplyPrefixByBindingKey.set(normalizedBindingKey, normalizedText);
+    const normalizedIds = Array.isArray(replyIds)
+      ? replyIds.map((id) => normalizeText(id)).filter(Boolean)
+      : [];
+    if (normalizedIds.length) {
+      this.deferredReplyIdsByBindingKey.set(normalizedBindingKey, normalizedIds);
+    } else {
+      this.deferredReplyIdsByBindingKey.delete(normalizedBindingKey);
+    }
   }
 
   resolveReplyTargetForRun({ threadId = "", turnId = "" } = {}) {
@@ -166,6 +176,7 @@ class StreamDelivery {
       bindingKey: "",
       replyTarget: null,
       deferredReplyPrefix: "",
+      deferredReplyIds: [],
       turnId: normalizeText(turnId),
       itemOrder: [],
       items: new Map(),
@@ -206,7 +217,9 @@ class StreamDelivery {
       const prefix = this.deferredReplyPrefixByBindingKey.get(linked.bindingKey) || "";
       if (prefix) {
         state.deferredReplyPrefix = prefix;
+        state.deferredReplyIds = this.deferredReplyIdsByBindingKey.get(linked.bindingKey) || [];
         this.deferredReplyPrefixByBindingKey.delete(linked.bindingKey);
+        this.deferredReplyIdsByBindingKey.delete(linked.bindingKey);
       }
     }
   }
@@ -303,12 +316,16 @@ class StreamDelivery {
     state.sendChain = state.sendChain.then(async () => {
       for (let index = 0; index < pendingDeliveries.length; index += 1) {
         const delivery = pendingDeliveries[index];
-        await this.sendReplyDelivery(state, delivery, {
+        const deliveryResult = await this.sendReplyDelivery(state, delivery, {
           prependDeferredPrefix: index === 0 && Boolean(state.deferredReplyPrefix),
         });
         state.sentItemIds.add(delivery.itemId);
         if (index === 0 && state.deferredReplyPrefix) {
-          state.deferredReplyPrefix = "";
+          if (deliveryResult?.delivered) {
+            await this.acknowledgeDeferredReplyPrefix(state);
+            state.deferredReplyPrefix = "";
+            state.deferredReplyIds = [];
+          }
         }
       }
     }).catch((error) => {
@@ -382,7 +399,11 @@ class StreamDelivery {
     if (prependDeferredPrefix) {
       payload.preserveBlock = true;
     }
-    await this.sendTextWithRetry(state, payload, { kind: "plain_reply" });
+    return await this.sendTextWithRetry(state, payload, {
+      kind: "plain_reply",
+      deferredText: baseText,
+      preferFailedChunk: !prependDeferredPrefix,
+    });
   }
 
   async sendSystemReply(state, text) {
@@ -392,20 +413,25 @@ class StreamDelivery {
       text,
       contextToken: initialTarget.contextToken,
     };
-    await this.sendTextWithRetry(state, payload, { kind: "system_reply" });
+    return await this.sendTextWithRetry(state, payload, { kind: "system_reply" });
   }
 
-  async sendTextWithRetry(state, payload, { kind }) {
+  async sendTextWithRetry(state, payload, { kind, deferredText = payload.text, preferFailedChunk = true }) {
     const initialTarget = state.replyTarget;
     try {
       await this.channelAdapter.sendText(payload);
-      return;
+      return { delivered: true };
     } catch (error) {
       const retryTarget = this.resolveRetriableReplyTarget(initialTarget, error);
       if (!retryTarget) {
-        const deferred = await this.deferSystemReply(state, payload.text, error, kind);
+        const deferred = await this.deferSystemReply(
+          state,
+          resolveDeferredText(error, deferredText, preferFailedChunk),
+          error,
+          kind,
+        );
         if (deferred) {
-          return;
+          return { deferred: true };
         }
         throw error;
       }
@@ -430,10 +456,16 @@ class StreamDelivery {
             provider: retryTarget.provider,
           });
         }
+        return { delivered: true };
       } catch (retryError) {
-        const deferred = await this.deferSystemReply(state, payload.text, retryError, kind);
+        const deferred = await this.deferSystemReply(
+          state,
+          resolveDeferredText(retryError, deferredText, preferFailedChunk),
+          retryError,
+          kind,
+        );
         if (deferred) {
-          return;
+          return { deferred: true };
         }
         throw retryError;
       }
@@ -444,7 +476,7 @@ class StreamDelivery {
     if (typeof this.onDeferredSystemReply !== "function") {
       return false;
     }
-    if (!isSystemReplyContextFailure(error)) {
+    if (!isDeferredReplyFailure(error)) {
       return false;
     }
     const target = state?.replyTarget || {};
@@ -460,12 +492,28 @@ class StreamDelivery {
         kind,
       });
       console.warn(
-        `[cyberboss] deferred system reply until the next inbound message thread=${state.threadId} user=${target.userId}`
+        `[cyberboss] deferred failed reply until the next inbound message thread=${state.threadId} user=${target.userId}`
       );
       return true;
     } catch (deferError) {
       console.error(`[cyberboss] failed to defer system reply thread=${state.threadId}: ${deferError.message}`);
       return false;
+    }
+  }
+
+  async acknowledgeDeferredReplyPrefix(state) {
+    const replyIds = Array.isArray(state?.deferredReplyIds) ? state.deferredReplyIds : [];
+    if (!replyIds.length || typeof this.onDeferredReplyDelivered !== "function") {
+      return;
+    }
+    try {
+      await this.onDeferredReplyDelivered({
+        threadId: state.threadId,
+        bindingKey: state.bindingKey,
+        replyIds,
+      });
+    } catch (error) {
+      console.error(`[cyberboss] failed to acknowledge deferred replies thread=${state.threadId}: ${error.message}`);
     }
   }
 
@@ -952,6 +1000,15 @@ function isSystemReplyContextFailure(error) {
     || errcode === -2
     || message.includes("sendMessage ret=-2")
     || message.includes("errcode=-2");
+}
+
+function isDeferredReplyFailure(error) {
+  return isSystemReplyContextFailure(error) || error?.weixinRetryExhausted === true;
+}
+
+function resolveDeferredText(error, fallbackText, preferFailedChunk) {
+  const failedChunk = preferFailedChunk ? trimOuterBlankLines(normalizeLineEndings(error?.weixinFailedChunkText)) : "";
+  return failedChunk || fallbackText;
 }
 
 function normalizeNumericErrorCode(value) {
