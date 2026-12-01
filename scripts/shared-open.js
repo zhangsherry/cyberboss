@@ -4,6 +4,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const readline = require("readline");
+const { mapAgyMessageToRuntimeEvent } = require("../src/adapters/runtime/agy/events");
+const { isPathWithinRoot } = require("../src/adapters/runtime/shared/approval-command");
 const {
   listenUrl,
   ensureSharedAppServer,
@@ -40,14 +42,16 @@ async function main() {
     return;
   }
 
-  // For Claude: connect to the bridge's IPC socket so we can observe and
-  // interact with the same ClaudeCode process that handles WeChat messages.
+  // For ClaudeCode / AGY: connect to the bridge's IPC socket so we can observe
+  // and interact with the same runtime process that handles WeChat messages.
   const stateDir = process.env.CYBERBOSS_STATE_DIR || path.join(os.homedir(), ".cyberboss");
-  const socketPath = path.join(stateDir, "claudecode-runtime.sock");
+  const isAgy = runtime === "agy";
+  const runtimeLabel = isAgy ? "AGY" : "ClaudeCode";
+  const socketPath = path.join(stateDir, isAgy ? "agy-runtime.sock" : "claudecode-runtime.sock");
 
   if (!fs.existsSync(socketPath)) {
-    console.error(`Claude IPC socket not found: ${socketPath}`);
-    console.error("Make sure the bridge is running with CYBERBOSS_RUNTIME=claudecode.");
+    console.error(`${runtimeLabel} IPC socket not found: ${socketPath}`);
+    console.error(`Make sure the bridge is running with CYBERBOSS_RUNTIME=${isAgy ? "agy" : "claudecode"}.`);
     process.exit(1);
   }
 
@@ -64,7 +68,7 @@ async function main() {
     setTimeout(() => reject(new Error("connect timeout")), 3000);
   });
 
-  console.log(`Connected to ClaudeCode bridge IPC (${socketPath})`);
+  console.log(`Connected to ${runtimeLabel} bridge IPC (${socketPath})`);
   console.log(`Observing workspace: ${workspaceRoot}`);
   console.log("Type your message and press Enter to send. Ctrl+C to exit.\n");
 
@@ -154,6 +158,8 @@ const c = {
 
 let turnCount = 0;
 
+const runtimeDisplayLabel = (process.env.CYBERBOSS_RUNTIME || "codex") === "agy" ? "AGY" : "ClaudeCode";
+
 function handleIpcMessage(msg) {
   if (msg.type === "processEvent") {
     const event = msg.event;
@@ -162,11 +168,11 @@ function handleIpcMessage(msg) {
         turnCount += 1;
         break;
       case "reply.completed":
-        console.log(`\n${c.cyan}[ClaudeCode → WeChat]${c.reset}\n${event.text}\n`);
+        console.log(`\n${c.cyan}[${runtimeDisplayLabel} → WeChat]${c.reset}\n${event.text}\n`);
         break;
       case "turn.completed":
         if (event.text) {
-          console.log(`\n${c.cyan}[ClaudeCode → WeChat]${c.reset}\n${event.text}\n`);
+          console.log(`\n${c.cyan}[${runtimeDisplayLabel} → WeChat]${c.reset}\n${event.text}\n`);
         }
         console.log(`${c.gray}─────────────────────────${c.reset}`);
         break;
@@ -197,7 +203,7 @@ function handleIpcMessage(msg) {
         console.log(`\n${c.gray}[Thinking]${c.reset}\n${event.text}\n`);
         break;
       case "approval.requested": {
-        if (isProjectNativeToolApproval(event.toolName)) {
+        if (isAutoApprovedIpcApproval(event)) {
           break;
         }
         const inputStr = event.input
@@ -219,7 +225,7 @@ function handleIpcMessage(msg) {
   } else if (msg.type === "stderr") {
     console.log(`[stderr] ${msg.text}`);
   } else if (msg.type === "inboundMessage") {
-    console.log(`\n${c.cyan}[WeChat → ClaudeCode]${c.reset}\n${msg.text || ""}\n`);
+    console.log(`\n${c.cyan}[WeChat → ${runtimeDisplayLabel}]${c.reset}\n${msg.text || ""}\n`);
   }
 }
 
@@ -238,6 +244,20 @@ function formatReadableToolName(toolName) {
 function isProjectNativeToolApproval(toolName) {
   const normalized = typeof toolName === "string" ? toolName.trim().toLowerCase() : "";
   return normalized.startsWith("mcp__cyberboss_tools__");
+}
+
+function isAutoApprovedIpcApproval(event) {
+  if (isProjectNativeToolApproval(event?.toolName)) {
+    return true;
+  }
+  const stateDir = process.env.CYBERBOSS_STATE_DIR || path.join(os.homedir(), ".cyberboss");
+  const mapped = mapAgyMessageToRuntimeEvent(event);
+  const tokens = mapped?.payload?.commandTokens || [];
+  if (tokens[0] === "mcp_tool" && tokens[1] === "cyberboss_tools") {
+    return true;
+  }
+  const filePaths = Array.isArray(mapped?.payload?.filePaths) ? mapped?.payload?.filePaths : [];
+  return filePaths.length > 0 && filePaths.every((filePath) => isPathWithinRoot(filePath, stateDir));
 }
 
 main().catch((error) => {

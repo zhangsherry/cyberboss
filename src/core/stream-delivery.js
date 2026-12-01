@@ -881,16 +881,16 @@ function createSystemReplyPolicy(runtimeId) {
    *
    * Codex must stay JSON-only: its streaming item protocol has historically been
    * able to expose tool/protocol fragments as assistant text, so plain system
-   * text is not trusted. Claude Code is different in this bridge: tool use,
-   * thinking, and assistant text are non-deliverable events, and WeChat receives
-   * only the final result event. For claudecode only, a short natural final text
-   * with no code fence, JSON/action fragment, tool marker, or protocol marker is
-   * treated as send_message so random check-ins do not disappear when the model
-   * forgets the JSON wrapper.
+   * text is not trusted. Claude Code and AGY are different in this bridge: tool
+   * use, thinking, and non-final updates are filtered out so WeChat receives
+   * only the final assistant reply. For claudecode and agy, a short natural final
+   * text with no code fence, JSON/action fragment, tool marker, or protocol
+   * marker is treated as send_message so random check-ins do not disappear when
+   * the model forgets the JSON wrapper.
    */
   return {
     runtimeId: normalizedRuntimeId,
-    allowPlainTextSendMessage: normalizedRuntimeId === "claudecode",
+    allowPlainTextSendMessage: normalizedRuntimeId === "claudecode" || normalizedRuntimeId === "agy",
     maxPlainTextLength: 280,
     maxPlainTextLines: 3,
   };

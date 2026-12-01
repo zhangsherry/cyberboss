@@ -7,6 +7,7 @@ const { DEFAULT_MIN_WEIXIN_CHUNK, MAX_MIN_WEIXIN_CHUNK } = require("../adapters/
 const { persistIncomingWeixinAttachments } = require("../adapters/channel/weixin/media-receive");
 const { createCodexRuntimeAdapter } = require("../adapters/runtime/codex");
 const { createClaudeCodeRuntimeAdapter } = require("../adapters/runtime/claudecode");
+const { createAgyRuntimeAdapter } = require("../adapters/runtime/agy");
 const { findModelByQuery } = require("../adapters/runtime/codex/model-catalog");
 const { createTimelineIntegration } = require("../integrations/timeline");
 const {
@@ -54,6 +55,9 @@ const INBOUND_IMAGE_BATCH_IDLE_MS = 1_500;
 function createRuntimeAdapter(config) {
   if (config.runtime === "claudecode") {
     return createClaudeCodeRuntimeAdapter(config);
+  }
+  if (config.runtime === "agy") {
+    return createAgyRuntimeAdapter(config);
   }
   return createCodexRuntimeAdapter(config);
 }
@@ -1090,6 +1094,7 @@ class CyberbossApp {
       context,
       claudeContextWindow: this.config.claudeContextWindow,
       claudeMaxOutputTokens: this.config.claudeMaxOutputTokens,
+      agyContextWindow: this.config.agyContextWindow,
     }));
     await this.channelAdapter.sendText({
       userId: normalized.senderId,
@@ -1717,7 +1722,7 @@ function formatCompactNumber(value) {
   return String(Math.round(normalized));
 }
 
-function formatContextStatusLine({ runtimeName, context, claudeContextWindow, claudeMaxOutputTokens }) {
+function formatContextStatusLine({ runtimeName, context, claudeContextWindow, claudeMaxOutputTokens, agyContextWindow }) {
   if (runtimeName === "claudecode") {
     const configuredWindow = Number(claudeContextWindow);
     if (!Number.isFinite(configuredWindow) || configuredWindow <= 0) {
@@ -1741,11 +1746,14 @@ function formatContextStatusLine({ runtimeName, context, claudeContextWindow, cl
     return "📦 context: unavailable";
   }
   const currentTokens = Number(context.currentTokens);
-  const contextWindow = Number(context.contextWindow);
-  if (!Number.isFinite(currentTokens) || !Number.isFinite(contextWindow) || contextWindow <= 0) {
+  const reportedWindow = Number(context.contextWindow);
+  const effectiveWindow = Number.isFinite(reportedWindow) && reportedWindow > 0
+    ? reportedWindow
+    : (runtimeName === "agy" ? Number(agyContextWindow) : 0);
+  if (!Number.isFinite(currentTokens) || !Number.isFinite(effectiveWindow) || effectiveWindow <= 0) {
     return "📦 context: unavailable";
   }
-  return `📦 context: ${formatContextUsage(currentTokens, contextWindow)}`;
+  return `📦 context: ${formatContextUsage(currentTokens, effectiveWindow)}`;
 }
 
 function formatContextUsage(currentTokens, contextWindow) {

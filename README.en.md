@@ -148,6 +148,16 @@ CYBERBOSS_CLAUDE_PERMISSION_MODE=default
 CYBERBOSS_CLAUDE_DISABLE_VERBOSE=false
 CYBERBOSS_CLAUDE_EXTRA_ARGS=
 CLAUDE_CODE_MAX_OUTPUT_TOKENS=
+CYBERBOSS_AGY_COMMAND=agy
+CYBERBOSS_AGY_MODEL=
+CYBERBOSS_AGY_AGENT=
+CYBERBOSS_AGY_GEMINI_DIR=
+CYBERBOSS_AGY_APP_DATA_DIR=antigravity-cli
+CYBERBOSS_AGY_CONTEXT_WINDOW=
+CYBERBOSS_AGY_SKIP_PERMISSIONS=false
+CYBERBOSS_AGY_SANDBOX=false
+CYBERBOSS_AGY_NATIVE_IMAGE_INPUT=
+CYBERBOSS_AGY_EXTRA_ARGS=
 CYBERBOSS_ACCOUNT_ID=
 CYBERBOSS_WEIXIN_MIN_CHUNK_CHARS=20
 CYBERBOSS_WEIXIN_BASE_URL=https://ilinkai.weixin.qq.com
@@ -167,7 +177,7 @@ CYBERBOSS_LOCATION_BATTERY_HISTORY_LIMIT=100
 What these do:
 
 - `CYBERBOSS_RUNTIME`
-  Choose `codex` or `claudecode`. The command set stays the same.
+  Choose `codex`, `claudecode`, or `agy`. The command set stays the same.
 - `CYBERBOSS_CODEX_ENDPOINT`
   Reuse an existing shared Codex app-server instead of spawning a private runtime.
 - `CYBERBOSS_CODEX_COMMAND`
@@ -190,6 +200,16 @@ What these do:
   Append extra Claude CLI arguments as a comma-separated list.
 - `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
   Reserve output tokens for Claude replies. `/status` subtracts this reserve from the configured Claude context window.
+- `CYBERBOSS_AGY_COMMAND`
+  Override the Antigravity (`agy`) launcher. Default is `agy`.
+- `CYBERBOSS_AGY_MODEL`, `CYBERBOSS_AGY_AGENT`
+  Set the default AGY model or agent.
+- `CYBERBOSS_AGY_GEMINI_DIR`, `CYBERBOSS_AGY_APP_DATA_DIR`
+  Isolate AGY credentials, logs, and conversations from your general `~/.gemini` directory (defaults to `${HOME}/.cyberboss/agy` and `antigravity-cli`). Log in once for the isolated directory via `agy acp --login --gemini-dir "${HOME}/.cyberboss/agy" --app-data-dir antigravity-cli`.
+- `CYBERBOSS_AGY_CONTEXT_WINDOW`
+  Fallback context window for `/status` when AGY does not emit window size directly.
+- `CYBERBOSS_AGY_SKIP_PERMISSIONS`, `CYBERBOSS_AGY_SANDBOX`, `CYBERBOSS_AGY_NATIVE_IMAGE_INPUT`, `CYBERBOSS_AGY_EXTRA_ARGS`
+  Control AGY permission skipping (defaults to `false`, auto-approving `cyberboss_tools` and `~/.cyberboss/` while prompting WeChat for external commands/edits), sandboxing, native image input override, and extra ACP CLI flags.
 - `CYBERBOSS_WEIXIN_MIN_CHUNK_CHARS`
   Set the default minimum merge size for short WeChat reply chunks.
 - `CYBERBOSS_WEIXIN_BASE_URL`, `CYBERBOSS_WEIXIN_CDN_BASE_URL`, `CYBERBOSS_WEIXIN_QR_BOT_TYPE`

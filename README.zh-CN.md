@@ -154,6 +154,16 @@ CYBERBOSS_CLAUDE_PERMISSION_MODE=default
 CYBERBOSS_CLAUDE_DISABLE_VERBOSE=false
 CYBERBOSS_CLAUDE_EXTRA_ARGS=
 CLAUDE_CODE_MAX_OUTPUT_TOKENS=
+CYBERBOSS_AGY_COMMAND=agy
+CYBERBOSS_AGY_MODEL=
+CYBERBOSS_AGY_AGENT=
+CYBERBOSS_AGY_GEMINI_DIR=
+CYBERBOSS_AGY_APP_DATA_DIR=antigravity-cli
+CYBERBOSS_AGY_CONTEXT_WINDOW=
+CYBERBOSS_AGY_SKIP_PERMISSIONS=false
+CYBERBOSS_AGY_SANDBOX=false
+CYBERBOSS_AGY_NATIVE_IMAGE_INPUT=
+CYBERBOSS_AGY_EXTRA_ARGS=
 CYBERBOSS_VISION_MODE=auto
 CYBERBOSS_VISION_PROVIDER=openai-compatible
 CYBERBOSS_VISION_API_BASE_URL=
@@ -179,7 +189,7 @@ CYBERBOSS_LOCATION_BATTERY_HISTORY_LIMIT=100
 这些变量的作用：
 
 - `CYBERBOSS_RUNTIME`
-  选择 `codex` 或 `claudecode`。两种 runtime 使用同一套命令。
+  选择 `codex`、`claudecode` 或 `agy`。三种 runtime 使用同一套命令。
 - `CYBERBOSS_CODEX_ENDPOINT`
   复用已有的共享 Codex app-server，而不是新起私有 runtime。
 - `CYBERBOSS_CODEX_COMMAND`
@@ -204,6 +214,16 @@ CYBERBOSS_LOCATION_BATTERY_HISTORY_LIMIT=100
   以逗号分隔的形式追加 Claude CLI 参数。
 - `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
   为 Claude 回复预留输出 token。`/status` 会先从 Claude 上下文窗口里减掉这部分预留量。
+- `CYBERBOSS_AGY_COMMAND`
+  自定义 Antigravity（`agy`）启动命令，默认是 `agy`。
+- `CYBERBOSS_AGY_MODEL`、`CYBERBOSS_AGY_AGENT`
+  设置 AGY 默认模型或 agent。
+- `CYBERBOSS_AGY_GEMINI_DIR`、`CYBERBOSS_AGY_APP_DATA_DIR`
+  将 AGY 的登录凭据、日志和会话与默认的 `~/.gemini` 隔离（默认 `${HOME}/.cyberboss/agy` 与 `antigravity-cli`）。首次使用前可执行 `agy acp --login --gemini-dir "${HOME}/.cyberboss/agy" --app-data-dir antigravity-cli` 完成隔离目录登录。
+- `CYBERBOSS_AGY_CONTEXT_WINDOW`
+  当 AGY 未直接返回上下文窗口大小时，供 `/status` 计算上下文占用。
+- `CYBERBOSS_AGY_SKIP_PERMISSIONS`、`CYBERBOSS_AGY_SANDBOX`、`CYBERBOSS_AGY_NATIVE_IMAGE_INPUT`、`CYBERBOSS_AGY_EXTRA_ARGS`
+  控制是否跳过全部权限确认（默认 `false`，自动放行 `cyberboss_tools` 与 `~/.cyberboss/` 内操作，外部命令或文件修改通过微信 `/yes` `/always` `/no` 确认）、是否启用 sandbox、原生图片输入覆盖以及额外 ACP 参数。
 - `CYBERBOSS_VISION_MODE`
   设置入站图片处理方式：`auto`、`caption`、`native` 或 `off`。`auto` 会在 runtime 支持原生图片输入时直接传图，否则使用 caption。
 - `CYBERBOSS_VISION_PROVIDER`、`CYBERBOSS_VISION_API_BASE_URL`、`CYBERBOSS_VISION_API_KEY`、`CYBERBOSS_VISION_MODEL`
