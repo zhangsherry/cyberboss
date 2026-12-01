@@ -1,4 +1,3 @@
-const fs = require("fs");
 function runToolMcpServer({ toolHost, runtimeId = "", workspaceRoot = "" }) {
   const reader = createMessageReader(process.stdin);
   const toolCatalog = toolHost.listTools();
@@ -9,8 +8,17 @@ function runToolMcpServer({ toolHost, runtimeId = "", workspaceRoot = "" }) {
       return;
     }
     const id = message.id;
+    const hasId = id !== undefined && id !== null;
     const method = typeof message.method === "string" ? message.method : "";
-    const params = message.params || {};
+    const params = message.params && typeof message.params === "object" ? message.params : {};
+
+    if (!method) {
+      return;
+    }
+
+    if (method === "notifications/initialized" || method.startsWith("notifications/") || !hasId) {
+      return;
+    }
 
     try {
       if (method === "initialize") {
@@ -35,10 +43,6 @@ function runToolMcpServer({ toolHost, runtimeId = "", workspaceRoot = "" }) {
         return;
       }
 
-      if (method === "notifications/initialized") {
-        return;
-      }
-
       if (method === "ping") {
         writeRpcResponse(id, {}, reader.getMode());
         return;
@@ -59,6 +63,13 @@ function runToolMcpServer({ toolHost, runtimeId = "", workspaceRoot = "" }) {
             description: resource.description,
             mimeType: resource.mimeType,
           })),
+        }, reader.getMode());
+        return;
+      }
+
+      if (method === "resources/templates/list") {
+        writeRpcResponse(id, {
+          resourceTemplates: [],
         }, reader.getMode());
         return;
       }
@@ -203,8 +214,11 @@ function createMessageReader(stream) {
   stream.on("data", (chunk) => {
     buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
     while (true) {
-      const headerEnd = findHeaderBoundary(buffer);
-      if (headerEnd >= 0) {
+      if (startsWithContentLengthHeader(buffer)) {
+        const headerEnd = findHeaderBoundary(buffer);
+        if (headerEnd < 0) {
+          return;
+        }
         mode = "content-length";
         const separatorLength = buffer[headerEnd] === 13 ? 4 : 2;
         const headerText = buffer.slice(0, headerEnd).toString("utf8");
@@ -261,6 +275,11 @@ function emitParsedMessage(body, listeners) {
   }
 }
 
+function startsWithContentLengthHeader(buffer) {
+  const preview = buffer.slice(0, 64).toString("utf8").replace(/^\s+/, "");
+  return /^Content-Length:/i.test(preview);
+}
+
 function findHeaderBoundary(buffer) {
   const crlf = buffer.indexOf("\r\n\r\n");
   if (crlf >= 0) {
@@ -291,11 +310,11 @@ function writeRpcError(id, code, message, mode = "content-length") {
 function writeMessage(payload, mode = "content-length") {
   const body = Buffer.from(JSON.stringify(payload), "utf8");
   if (mode === "jsonl") {
-    fs.writeSync(process.stdout.fd, Buffer.concat([body, Buffer.from("\n", "utf8")]));
+    process.stdout.write(Buffer.concat([body, Buffer.from("\n", "utf8")]));
     return;
   }
   const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "utf8");
-  fs.writeSync(process.stdout.fd, Buffer.concat([header, body]));
+  process.stdout.write(Buffer.concat([header, body]));
 }
 
 module.exports = { runToolMcpServer };
